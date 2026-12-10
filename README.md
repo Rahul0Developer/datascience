@@ -89,8 +89,9 @@ in `sql/create_tables.sql`.
 The project uses [UCI Online Retail II](https://archive.ics.uci.edu/dataset/502/online+retail+ii).
 The dataset is licensed under CC BY 4.0; retain attribution and review the
 dataset page's current terms before redistribution. A small stratified sample
-is included for tests and demos. Download the full workbook separately rather
-than committing it to the repository.
+is included for tests and demos. The full source workbook is already present at
+`data/raw/online_retail_II.xlsx` in the base repository; the pipeline can read
+that workbook directly. Do not add duplicate source copies or generated outputs.
 
 ## Business semantics
 
