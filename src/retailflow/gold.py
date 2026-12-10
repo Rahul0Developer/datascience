@@ -36,6 +36,7 @@ def fact_sales(silver: pd.DataFrame) -> pd.DataFrame:
             "invoice_id": df["invoice"],
             "product_id": df["stock_code"],
             "customer_id": df["customer_id"],
+            "country": df["country"],
             "transaction_date": df["invoice_date"],
             "quantity": df["quantity"],
             "unit_price": df["price"],

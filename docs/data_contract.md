@@ -63,5 +63,7 @@ must be interpreted using that definition.
 
 Bronze preserves ingested source rows. Silver contains valid rows plus review
 flags; rejected rows are written to quarantine with reasons. Gold is derived
-from Silver-valid rows. Generated datasets and databases are not source files
+from Silver-valid rows. The fact_sales table retains each row's source country
+so dashboards and downstream filters do not have to infer country from the
+customer dimension (which intentionally omits unknown customer IDs). Generated datasets and databases are not source files
 and should not be committed.

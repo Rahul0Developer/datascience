@@ -128,7 +128,7 @@ def run_gold(settings: Settings) -> dict[str, pd.DataFrame]:
     ) if any(Path(settings.silver_dir).glob("**/*.parquet")) else pd.DataFrame()
     empty_schemas = {
         "fact_sales": [
-            "invoice_id", "product_id", "customer_id", "transaction_date",
+            "invoice_id", "product_id", "customer_id", "country", "transaction_date",
             "quantity", "unit_price", "revenue", "transaction_type",
             "is_special_stock_code", "needs_review", "_batch_id",
         ],

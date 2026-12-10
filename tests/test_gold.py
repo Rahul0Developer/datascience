@@ -37,6 +37,7 @@ def test_fact_sales_signed_revenue_and_special_code_retained():
     fact = fact_sales(make_silver())
     assert fact["revenue"].tolist() == [20.0, -10.0, 2.0]
     assert fact["is_special_stock_code"].tolist() == [False, False, True]
+    assert fact["country"].tolist() == ["UK", "UK", "UK"]
 
 
 def test_product_dimension_excludes_special_stock_codes():

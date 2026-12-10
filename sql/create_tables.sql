@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS fact_sales (
     invoice_id TEXT NOT NULL,
     product_id TEXT,
     customer_id TEXT,
+    country TEXT,
     transaction_date TEXT NOT NULL,
     quantity INTEGER NOT NULL,
     unit_price REAL NOT NULL,
