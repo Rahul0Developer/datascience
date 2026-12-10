@@ -21,7 +21,13 @@ def make_silver():
         {"Invoice": "1002", "StockCode": "POST", "Description": "Postage", "Quantity": 1,
          "InvoiceDate": "2011-01-02 10:00:00", "Price": 2.0, "Customer ID": None, "Country": "UK"},
     ])
-    return clean_data(raw.assign(
+    canonical = raw.rename(columns={
+        "Invoice": "invoice", "StockCode": "stock_code",
+        "Description": "description", "Quantity": "quantity",
+        "InvoiceDate": "invoice_date", "Price": "price",
+        "Customer ID": "customer_id", "Country": "country",
+    })
+    return clean_data(canonical.assign(
         _source_file="fixture.csv", _source_sheet="fixture", _batch_id="b1",
         _ingested_at=pd.Timestamp("2011-01-01"), _row_num=[1, 2, 3],
     )).assign(needs_review=[False, False, True])

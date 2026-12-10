@@ -7,8 +7,27 @@ from retailflow.cleaning import clean_data
 from retailflow.validation import validate_data
 
 
-def validate(bronze):
-    return validate_data(clean_data(bronze))
+SOURCE_TO_CANONICAL = {
+    "Invoice": "invoice", "StockCode": "stock_code",
+    "Description": "description", "Quantity": "quantity",
+    "InvoiceDate": "invoice_date", "Price": "price",
+    "Customer ID": "customer_id", "Country": "country",
+}
+
+
+def to_bronze(source: pd.DataFrame) -> pd.DataFrame:
+    """Match the canonical Bronze schema emitted by the ingestion module."""
+    return source.rename(columns=SOURCE_TO_CANONICAL).assign(
+        _source_file="fixture.csv",
+        _source_sheet="fixture",
+        _batch_id="test-batch",
+        _ingested_at=pd.Timestamp("2011-01-01"),
+        _row_num=range(1, len(source) + 1),
+    )
+
+
+def validate(source):
+    return validate_data(clean_data(to_bronze(source)))
 
 
 def test_zero_price_negative_adjustment_is_kept_for_review(bronze_factory):
@@ -50,14 +69,10 @@ def test_duplicate_keeps_earliest_source_row_even_if_input_is_shuffled(bronze_fa
         {"Invoice": "10002", "Quantity": 4, "_row_marker": "later"},
         {"Invoice": "10002", "Quantity": 4, "_row_marker": "earlier"},
     ])
-    # Give both rows the same business line key but reverse source ordering.
     rows.loc[0, "InvoiceDate"] = "2011-01-01 10:00:00"
     rows.loc[1, "InvoiceDate"] = "2011-01-01 10:00:00"
-    cleaned = clean_data(rows.assign(
-        _source_file="test.csv", _source_sheet="test", _batch_id="batch",
-        _ingested_at=pd.Timestamp("2011-01-01"), _row_num=[2, 1],
-    ))
-    result = validate_data(cleaned)
+    bronze = to_bronze(rows).assign(_row_num=[2, 1])
+    result = validate_data(clean_data(bronze))
     assert len(result.valid) == 1
     assert len(result.quarantined) == 1
     assert int(result.valid.iloc[0]["_row_num"]) == 1
