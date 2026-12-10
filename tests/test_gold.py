@@ -62,3 +62,15 @@ def test_customer_dimension_omits_unknown_customer():
 def test_country_summary_reconciles_net_sales():
     summary = country_sales_summary(make_silver())
     assert summary.loc[0, "net_sales"] == 12.0
+
+
+
+def test_country_summary_includes_gross_sales_for_unknown_country():
+    silver = make_silver()
+    silver.loc[0, "country"] = pd.NA
+
+    summary = country_sales_summary(silver)
+    unknown_country = summary.loc[summary["country"].isna()].iloc[0]
+
+    assert unknown_country["gross_sales"] == 20.0
+    assert unknown_country["net_sales"] == 20.0
