@@ -104,8 +104,8 @@ def test_enrich_fact_sales_joins_country_from_customer_dimension():
 
     enriched = enrich_fact_sales(fact, customers)
 
-    assert enriched["country"].tolist() == [
+    assert enriched["country"].iloc[:2].tolist() == [
         "United Kingdom",
         "United Kingdom",
-        None,
     ]
+    assert pd.isna(enriched["country"].iloc[2])
