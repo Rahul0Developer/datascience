@@ -30,6 +30,11 @@ class ValidationResult:
     rule_counts: dict[str, int]
 
 
+def _current_date_horizon() -> pd.Timestamp:
+    """Return the local calendar date at validation time."""
+    return pd.Timestamp.now().normalize()
+
+
 def _reason_series(index, reasons_per_row: list[list[str]]) -> pd.Series:
     return pd.Series([";".join(r) for r in reasons_per_row], index=index, dtype="string")
 
@@ -56,7 +61,7 @@ def validate_data(
     # flag legitimate transactions from a later year as future-dated. Pass an
     # explicit horizon when a run needs a reproducible fixed cutoff.
     date_horizon = (
-        pd.Timestamp.now().normalize()
+        _current_date_horizon()
         if date_horizon is None
         else pd.Timestamp(date_horizon)
     )
