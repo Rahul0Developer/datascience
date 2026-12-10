@@ -1,7 +1,7 @@
 # RetailFlow data-quality rules
 
 The rule engine is implemented in `src/retailflow/validation.py`. Counts are
-row counts and can overlap: one row may trigger more than one rule.
+row counts and can overlap: one row may trigger more than one rule. By default, the future-date horizon is evaluated at validation time; pass `date_horizon` explicitly when a historical replay needs a fixed cutoff.
 
 | ID | Rule | Outcome | Policy |
 |---|---|---|---|
@@ -13,7 +13,7 @@ row counts and can overlap: one row may trigger more than one rule.
 | R06 | negative_price | Quarantine | Negative unit prices are not treated as ordinary retail prices. |
 | R07 | zero_price | Quarantine | Zero-price lines are ambiguous except verified negative-quantity adjustments. |
 | R08 | duplicate_line_item | Quarantine | Keep the earliest source row by batch and row number for an identical line key. |
-| R09 | future_invoice_date | Review | Dates beyond the configured data horizon are retained and flagged. |
+| R09 | future_invoice_date | Review | Dates after the validation run date are retained and flagged; callers may pass an explicit fixed horizon for reproducible backfills. |
 | R10 | missing_customer_id | Review | Guest/unknown customers remain in the fact data. |
 | R11 | unknown_transaction_type | Review | Zero-quantity or unclassified events require review. |
 | R12 | cancellation_positive_qty | Quarantine | A C-prefixed cancellation invoice with positive quantity violates the measured source convention. |
