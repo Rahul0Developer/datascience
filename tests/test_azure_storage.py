@@ -68,6 +68,8 @@ def test_sync_pipeline_outputs_uploads_layers_and_manifests(tmp_path, monkeypatc
     (settings.bronze_dir / "batch_id=abc" / "part.parquet").write_bytes(b"bronze")
     (settings.silver_dir / "_batch_id=abc").mkdir(parents=True)
     (settings.silver_dir / "_batch_id=abc" / "part.parquet").write_bytes(b"silver")
+    (settings.quarantine_dir / "_batch_id=abc").mkdir(parents=True)
+    (settings.quarantine_dir / "_batch_id=abc" / "part.parquet").write_bytes(b"quarantine")
     (settings.gold_dir / "fact_sales").mkdir(parents=True)
     (settings.gold_dir / "fact_sales" / "part.parquet").write_bytes(b"gold")
     settings.manifest_path.write_text('{"batch_id":"abc"}\n', encoding="utf-8")
@@ -76,9 +78,17 @@ def test_sync_pipeline_outputs_uploads_layers_and_manifests(tmp_path, monkeypatc
     filesystem = FakeFilesystem()
     uploaded = sync_pipeline_outputs(settings, AdlsGen2Store(filesystem))
 
-    assert len(uploaded) == 5
+    assert len(uploaded) == 6
     assert "retailflow/bronze/batch_id=abc/part.parquet" in uploaded
     assert "retailflow/silver/valid/_batch_id=abc/part.parquet" in uploaded
-    assert "retailflow/silver/quarantine/_manifest/batches.jsonl" not in uploaded
+    assert "retailflow/silver/quarantine/_batch_id=abc/part.parquet" in uploaded
     assert "retailflow/_manifest/batches.jsonl" in uploaded
     assert "retailflow/_manifest/runs.jsonl" in uploaded
+
+
+def test_from_environment_requires_account_and_filesystem(monkeypatch):
+    monkeypatch.delenv("RETAILFLOW_ADLS_ACCOUNT_URL", raising=False)
+    monkeypatch.delenv("RETAILFLOW_ADLS_FILESYSTEM", raising=False)
+
+    with pytest.raises(RuntimeError, match="RETAILFLOW_ADLS_ACCOUNT_URL"):
+        AdlsGen2Store.from_environment()

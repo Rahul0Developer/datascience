@@ -47,11 +47,12 @@ Install the Azure extra and configure Azure Identity (for example, managed
 identity, Azure CLI login, or a service principal through standard environment
 variables). The target filesystem must already exist.
 
-```bash
+```powershell
 python -m pip install -e ".[azure]"
-export RETAILFLOW_ADLS_ACCOUNT_URL="https://<storage-account>.dfs.core.windows.net"
-export RETAILFLOW_ADLS_FILESYSTEM="<filesystem-name>"
-export RETAILFLOW_ADLS_PREFIX="retailflow"
+az login
+$env:RETAILFLOW_ADLS_ACCOUNT_URL = "https://<storage-account>.dfs.core.windows.net"
+$env:RETAILFLOW_ADLS_FILESYSTEM = "<filesystem-name>"
+$env:RETAILFLOW_ADLS_PREFIX = "retailflow"
 python -m retailflow.pipeline --source data/sample/online_retail_sample.csv --sync-adls
 ```
 
