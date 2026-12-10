@@ -95,3 +95,35 @@ def test_row_conservation_and_overlapping_rule_counts(bronze_factory):
 def test_validation_rejects_incomplete_contract():
     with pytest.raises(ValueError, match="missing required columns"):
         validate_data(pd.DataFrame({"invoice": ["1"]}))
+
+
+def test_duplicate_detection_is_safe_with_non_unique_dataframe_index(bronze_factory):
+    source = bronze_factory([
+        {"Invoice": "10004", "Quantity": 2},
+        {"Invoice": "10004", "Quantity": 2},
+    ])
+    source.loc[1, "InvoiceDate"] = source.loc[0, "InvoiceDate"]
+    bronze = to_bronze(source)
+    bronze.index = [7, 7]
+
+    result = validate_data(clean_data(bronze))
+
+    assert len(result.valid) == 1
+    assert len(result.quarantined) == 1
+    assert int(result.valid.iloc[0]["_row_num"]) == 1
+    assert int(result.quarantined.iloc[0]["_row_num"]) == 2
+
+
+def test_identical_lines_in_different_batches_are_not_cross_deduplicated(bronze_factory):
+    source = bronze_factory([
+        {"Invoice": "10005", "Quantity": 2},
+        {"Invoice": "10005", "Quantity": 2},
+    ])
+    bronze = to_bronze(source).assign(_batch_id=["batch-a", "batch-b"])
+    bronze = bronze.assign(_row_num=[1, 1])
+
+    result = validate_data(clean_data(bronze))
+
+    assert len(result.valid) == 2
+    assert result.quarantined.empty
+    assert result.rule_counts["duplicate_line_item"] == 0

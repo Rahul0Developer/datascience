@@ -95,9 +95,15 @@ def validate_data(
 
     # Build the duplicate mask in the ORIGINAL dataframe row order. The
     # sorted frame is used only to decide which source row is the first one.
-    ordered = df.sort_values(["_batch_id", "_row_num"], kind="stable")
-    duplicate_labels = ordered.index[ordered["line_key"].duplicated(keep="first")]
-    duplicate_mask = df.index.isin(duplicate_labels)
+    ordered = df.assign(_validation_position=np.arange(n)).sort_values(
+        ["_batch_id", "_row_num"], kind="stable"
+    )
+    duplicate_positions = ordered.loc[
+        ordered.duplicated(subset=["_batch_id", "line_key"], keep="first"),
+        "_validation_position",
+    ].to_numpy(dtype=int)
+    duplicate_mask = np.zeros(n, dtype=bool)
+    duplicate_mask[duplicate_positions] = True
     fire("duplicate_line_item", duplicate_mask, quarantine_reasons)
 
     fire(
