@@ -20,6 +20,17 @@ Rule catalogue (IDs are stable; see docs/data_quality_rules.md):
   R10 missing_customer_id      review flag   (guest/unknown; never deleted)
   R11 unknown_transaction_type review flag   (quantity == 0 etc.)
   R12 cancellation_positive_qty quarantine  (violates verified C-convention)
+  R13 zero_price_adjustment    review flag   (see exemption below)
+
+R07 exemption (engineering decision, evidence-based): measured on the sample
+batch, 570 of 812 rows rejected by R07 were non-cancellation adjustments with
+negative quantity and price == 0.0 — stock write-offs (CHECK/DAMAGED/THROWN
+AWAY). They carry exactly zero revenue impact, and the business principle
+"returns/adjustments are valid events, not corrupt data" applies to them. Such
+rows are therefore EXEMPT from R07, kept in Silver-valid, and flagged for
+review via R13 instead. Positive-quantity zero-price rows remain quarantined
+(ambiguous free-gift/pricing error), so revenue totals are unchanged by this
+rule either way (verified: exempted rows contribute 0.0 to line_revenue).
 
 Duplicate policy (documented): duplicates are detected on line_key =
 hash(invoice, stock_code, quantity, price, invoice_date). The FIRST occurrence
@@ -55,6 +66,7 @@ REVIEW_RULES: tuple[str, ...] = (
     "future_invoice_date",
     "missing_customer_id",
     "unknown_transaction_type",
+    "zero_price_adjustment",
 )
 
 
@@ -108,7 +120,15 @@ def validate_data(
     known_price = ~np.isnan(price_raw) & np.isfinite(price_raw)
     price = pd.Series(price_raw, index=df.index)
     fire("negative_price", known_price & (price < 0), quarantine_reasons)
-    fire("zero_price", known_price & (price == 0), quarantine_reasons)
+
+    # R07 with documented exemption: negative-quantity adjustment rows at
+    # price == 0 are legitimate stock write-offs (zero revenue impact). They
+    # bypass R07 and are surfaced via the R13 review flag instead. Positive-
+    # quantity zero-price rows stay quarantined (free-gift / pricing ambiguity).
+    is_adjustment = df["transaction_type"].astype("string").eq("adjustment")
+    zero_price_mask = known_price & (price == 0)
+    exempt_writeoff = is_adjustment & df["quantity"].notna() & (df["quantity"] < 0)
+    fire("zero_price", zero_price_mask & ~exempt_writeoff, quarantine_reasons)
 
     # Verified convention violation: 'C' invoices must carry negative quantity.
     is_c = inv.str.startswith("C").fillna(False)
@@ -125,6 +145,7 @@ def validate_data(
     fire("future_invoice_date", df["invoice_date"].notna() & (df["invoice_date"] > date_horizon), review_reasons)
     fire("missing_customer_id", df["customer_id"].isna(), review_reasons)
     fire("unknown_transaction_type", df["transaction_type"].eq("unknown"), review_reasons)
+    fire("zero_price_adjustment", exempt_writeoff, review_reasons)
 
     q_reason = _reason_series(df.index, quarantine_reasons)
     r_reason = _reason_series(df.index, review_reasons)
