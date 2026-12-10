@@ -318,6 +318,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sheets", nargs="*", default=None, help="restrict Excel sheets by name")
     ap.add_argument("--config", default=None, help="path to pipeline.toml")
     ap.add_argument("--skip-gold", action="store_true")
+    ap.add_argument(
+        "--sync-adls",
+        action="store_true",
+        help="upload Parquet layers and manifests to ADLS Gen2 using environment credentials",
+    )
     ap.add_argument("--out", default=None, help="write quality report JSON here")
     args = ap.parse_args(argv)
 
@@ -328,6 +333,16 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("pipeline failed", stage="run")
         print(json.dumps({"status": "failed", "error": str(exc)}), file=sys.stderr)
         return 1
+    if args.sync_adls:
+        try:
+            from retailflow.azure_storage import sync_pipeline_outputs
+
+            uploaded = sync_pipeline_outputs(settings)
+            summary["adls_uploaded_files"] = len(uploaded)
+        except Exception as exc:
+            log.exception("ADLS sync failed", stage="adls")
+            print(json.dumps({"status": "failed", "stage": "adls", "error": str(exc)}), file=sys.stderr)
+            return 1
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(json.dumps(summary, indent=2, default=str))

@@ -14,11 +14,13 @@ transaction-aware validation, Parquet, SQLite, and automated testing.
 - Gold fact, customer, product, daily, and country aggregates.
 - SQLite materialization and reproducible SQL analytics.
 - Optional PySpark adapter for Bronze-to-Silver cleaning, checked against the pandas reference in a dedicated CI job.
+- Optional ADLS Gen2 uploader for Parquet layers and run manifests using Azure Identity.
 - Pytest coverage for validation, revenue semantics, ingestion idempotency, and full sample-data execution.
 
-Spark-native validation and Gold aggregation, Azure Data Lake Storage, Databricks,
-Data Factory, dashboarding, and cloud deployment are planned extensions; they are
-not claimed as deployed.
+Spark-native validation and Gold aggregation, Databricks, Data Factory,
+dashboarding, and cloud deployment are planned extensions; they are not claimed
+as deployed. The ADLS adapter is implemented but has not been tested against a
+live Azure account.
 
 ## Requirements
 
@@ -38,6 +40,24 @@ python -m retailflow.pipeline --source data/sample/online_retail_sample.csv --ou
 The pipeline writes local Bronze/Silver/Gold Parquet partitions, a SQLite
 analytics database, a batch manifest, and a measured JSON report. Generated
 outputs are ignored by Git.
+
+## Optional ADLS Gen2 output sync
+
+Install the Azure extra and configure Azure Identity (for example, managed
+identity, Azure CLI login, or a service principal through standard environment
+variables). The target filesystem must already exist.
+
+```bash
+python -m pip install -e ".[azure]"
+export RETAILFLOW_ADLS_ACCOUNT_URL="https://<storage-account>.dfs.core.windows.net"
+export RETAILFLOW_ADLS_FILESYSTEM="<filesystem-name>"
+export RETAILFLOW_ADLS_PREFIX="retailflow"
+python -m retailflow.pipeline --source data/sample/online_retail_sample.csv --sync-adls
+```
+
+The command uploads Bronze, Silver-valid, quarantine, Gold Parquet files, and
+batch/run manifests. It does not create Azure resources or claim a live cloud
+deployment.
 
 ## Optional PySpark cleaning parity
 
