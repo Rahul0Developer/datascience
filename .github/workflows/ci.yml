@@ -52,3 +52,19 @@ jobs:
         run: python -m pip install -e ".[dev,spark]"
       - name: Run PySpark parity tests
         run: pytest -q tests/test_spark_parity.py
+
+
+  dashboard-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dashboard test dependencies
+        run: python -m pip install -e ".[dev,dashboard]"
+      - name: Run Streamlit dashboard smoke test
+        run: pytest -q tests/test_dashboard_ui.py
