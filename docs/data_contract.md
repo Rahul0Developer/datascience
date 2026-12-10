@@ -1,99 +1,67 @@
 # RetailFlow Data Contract — Online Retail II
 
-Source: UCI Machine Learning Repository, *Online Retail II*
-(https://archive.ics.uci.edu/dataset/502/online+retail+ii), CC BY 4.0.
-A UK-based online retailer's transaction data. Two sheets:
-`Year 2009-2010` and `Year 2010-2011` (openpyxl reports max_row 525,462 and
-541,911 including headers; exact ingested counts are recorded per batch).
+Source: UCI Machine Learning Repository, [Online Retail II](https://archive.ics.uci.edu/dataset/502/online+retail+ii), CC BY 4.0. The source workbook contains the sheets `Year 2009-2010` and `Year 2010-2011`. Detailed profiling notes in this repository refer to the 2010-2011 sheet unless explicitly stated otherwise.
 
-All findings below were measured from the actual file on 2026-12-11, not
-assumed. See `docs/dataset_profile.md` for the profiling evidence.
+## Source schema
 
-## Source schema (as found, sheet `Year 2010-2011`)
+| Source column | Canonical column | Meaning |
+|---|---|---|
+| Invoice | invoice | Invoice / transaction identifier |
+| StockCode | stock_code | Product or service identifier |
+| Description | description | Source product description |
+| Quantity | quantity | Signed quantity |
+| InvoiceDate | invoice_date | Source transaction timestamp |
+| Price | price | Unit price |
+| Customer ID | customer_id | Customer identifier; may be null |
+| Country | country | Customer country |
 
-| # | Source column  | Inferred type      | Nulls    | Notes (measured) |
-|---|----------------|--------------------|----------|------------------|
-| 1 | Invoice        | object (string)    | 0        | Numeric ids; `C…` prefix = cancellation (9,288 rows); `A…` = adjustment (3 rows) |
-| 2 | StockCode      | object (string)    | 0        | Mixed numeric/alphanumeric; stored sometimes as int, sometimes str |
-| 3 | Description    | object (string)    | 1,454    | Leading/trailing whitespace common; case inconsistent |
-| 4 | Quantity       | int64              | 0        | Negative rows: 10,624 (9,288 C-cancellations, 1,336 non-C adjustments) |
-| 5 | InvoiceDate    | datetime64[ns]     | 0        | Range 2010-12-01 08:26 → 2011-12-09 12:50 |
-| 6 | Price          | float64            | 0        | Negative: 2 rows (`B` / "Adjust bad debt"); Zero: 2,515 rows (mostly gifts/errors) |
-| 7 | Customer ID    | float64            | 135,080  | Float only because of nulls; true domain is integer customer number |
-| 8 | Country        | object (string)    | 0        | 38 distinct; United Kingdom ≈ 91% |
+The source uses mixed numeric/alphanumeric stock codes, nullable customer IDs,
+negative quantities, cancellations, manual adjustments, and zero-price lines.
+Do not assume that every negative quantity is corrupt or that every zero-price
+line has the same business meaning.
 
-Row count: 541,910. Exact full-row duplicates: 5,268. Line-item key duplicates
-(`Invoice, StockCode, Quantity, Price, InvoiceDate`): 5,270 — the extra 2 come
-from rows whose line-key matches but `Description` differs (e.g. invoice
-554084 / 23298 "BUNTING , SPOTTY" vs "SPOTTY BUNTING"), treated as duplicates of
-the same physical line item.
+## Canonical Bronze schema
 
-Same `(Invoice, StockCode)` appearing more than once legitimately: 9,694 combos
-have >1 row, so **product-per-invoice alone is NOT a valid dedup key**; the key
-must include quantity, price, and timestamp.
+Column names are normalized to snake_case. Source values are preserved as
+closely as practical while parsing quantity, price, and date into typed fields.
+Ingestion metadata includes `_source_file`, `_source_sheet`, `_batch_id`,
+`_ingested_at`, and 1-based `_row_num`.
 
-## Canonical (Bronze) schema
+## Silver business rules
 
-Column names normalized to snake_case; business values preserved verbatim except
-`stock_code` cast to string (Excel mixes int and str) and `customer_id` cast to
-int-as-string (avoids float artifacts like 17850.0).
+1. Invoice IDs beginning with `C` are classified as cancellations. The
+   profiled 2010-2011 sheet had no positive-quantity C-prefixed rows.
+2. Non-C negative quantities are classified as adjustments and retained.
+3. Null customer IDs are allowed and flagged for review.
+4. Negative unit prices are quarantined for investigation.
+5. Positive-quantity zero-price lines are quarantined because free-gift and
+   pricing-error semantics cannot be distinguished safely from the row alone.
+6. Negative-quantity adjustment lines with zero price are retained and flagged
+   as `zero_price_adjustment`; they represent zero-value stock/accounting events.
+7. Duplicate line keys are identified using invoice, stock code, quantity,
+   price, and timestamp. The earliest source row is retained.
+8. Special stock codes POST, C2, M, D, and B remain in facts but are excluded
+   from product rollups.
 
-| Column              | Type      | Origin |
-|---------------------|-----------|--------|
-| invoice             | string    | Invoice (trimmed) |
-| stock_code          | string    | StockCode (cast to string, trimmed) |
-| description         | string?   | Description |
-| quantity            | int64     | Quantity |
-| invoice_date        | timestamp | InvoiceDate |
-| price               | float64   | Price |
-| customer_id         | string?   | Customer ID (int-as-string; null stays null) |
-| country             | string    | Country |
-| _source_file        | string    | ingestion metadata |
-| _source_sheet       | string    | ingestion metadata |
-| _batch_id           | string    | sha256(file)[:16] |
-| _ingested_at        | timestamp | UTC wall clock |
-| _row_num            | int64     | 1-based position in source sheet |
+See [data_quality_rules.md](data_quality_rules.md) for the executable rule
+catalogue and revenue definitions.
 
-## Business rules (Silver) — see docs/data_quality_rules.md for full table
+## Gold revenue definitions
 
-Verified conventions driving these rules:
+- `line_revenue` = quantity × unit price (signed).
+- `gross_revenue` = sum of sale line revenue.
+- `cancellation_revenue` = sum of cancellation line revenue.
+- `adjustment_revenue` = sum of adjustment line revenue.
+- `net_revenue` = gross + cancellation + adjustment revenue.
+- `average_order_value` = net revenue / distinct sale invoices.
 
-1. **Cancellations**: invoices starting with `C` always have negative quantity
-   (measured: 0 positive-quantity C rows). Classified `transaction_type =
-   'cancellation'`, kept.
-2. **Non-C negative quantities** (1,336 rows, one per invoice, descriptions
-   like CHECK/DAMAGED/THROWN AWAY/??): classified `adjustment`, kept but flagged
-   `needs_review` — stock/accounting adjustments, not ordinary sales.
-3. **Special stock codes** POST (postage, 1,257), C2 (carriage, 144), M
-   (manual, 572), D (discount, 77), B (bad-debt adjust, 3): excluded from
-   *product* analytics via `is_special_stock_code` flag, retained in fact rows.
-4. **Null customer_id**: allowed (guest/unknown); flagged `needs_review`, never
-   deleted (24.9% of rows would vanish otherwise).
-5. **Zero price**: quarantined as `invalid_price_zero` (pricing errors/gifts
-   dominate this group; excluding them keeps revenue arithmetic defensible).
-6. **Negative price**: quarantined as `invalid_price_negative` (only 2 rows;
-   "Adjust bad debt" accounting entries with invalid retail semantics).
-7. **Duplicates**: exact line-item duplicates removed keeping first occurrence
-   by `_row_num`; removals recorded in quarantine with reason `duplicate`.
-8. **Missing required fields** (invoice/stock_code null or empty, unparseable
-   date, non-finite numbers): quarantined with explicit reasons.
+The AOV numerator includes cancellation and adjustment revenue while the
+denominator counts sale invoices only. This is a project-defined metric and
+must be interpreted using that definition.
 
-## Revenue definitions (Gold)
+## Data retention
 
-- `gross_revenue` = Σ(quantity × price) over rows with
-  `transaction_type='sale'` (positive quantity, normal invoice).
-- `return_cancellation_revenue` = Σ(quantity × price) over `cancellation` rows
-  (negative by construction).
-- `net_revenue` = gross_revenue + return_cancellation_revenue +
-  adjustment_revenue (adjustments included in net, excluded from gross;
-  documented choice).
-- `average_order_value` = net_revenue / COUNT(DISTINCT invoice) among sale
-  invoices. Definition documented and hand-checked in tests.
-
-## Assumptions
-
-- Sheet `Year 2009-2010` follows the same conventions (spot-checked at
-  ingestion; deep profiling focused on 2010-2011).
-- Timestamps are store-local (UK); no timezone conversion applied, documented.
-- Redistribution: repo contains only a small derived CSV sample plus download
-  instructions (CC BY 4.0 attribution in README).
+Bronze preserves ingested source rows. Silver contains valid rows plus review
+flags; rejected rows are written to quarantine with reasons. Gold is derived
+from Silver-valid rows. Generated datasets and databases are not source files
+and should not be committed.

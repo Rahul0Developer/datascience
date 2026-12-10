@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from retailflow.cleaning import clean_data
+from retailflow.validation import validate_data
+
+
+def validate(bronze):
+    return validate_data(clean_data(bronze))
+
+
+def test_zero_price_negative_adjustment_is_kept_for_review(bronze_factory):
+    result = validate(bronze_factory([{
+        "Invoice": "A100", "StockCode": "CHECK", "Quantity": -3, "Price": 0.0,
+    }]))
+    assert len(result.valid) == 1
+    assert result.quarantined.empty
+    row = result.valid.iloc[0]
+    assert row["transaction_type"] == "adjustment"
+    assert bool(row["needs_review"])
+    assert "zero_price_adjustment" in row["review_reasons"]
+    assert result.rule_counts["zero_price"] == 0
+
+
+def test_zero_price_positive_quantity_is_quarantined(bronze_factory):
+    result = validate(bronze_factory([{"Quantity": 1, "Price": 0.0}]))
+    assert result.valid.empty
+    assert len(result.quarantined) == 1
+    assert "zero_price" in result.quarantined.iloc[0]["rejection_reasons"]
+
+
+def test_missing_customer_is_reviewed_not_deleted(bronze_factory):
+    result = validate(bronze_factory([{"Customer ID": None}]))
+    assert len(result.valid) == 1
+    assert result.quarantined.empty
+    assert bool(result.valid.iloc[0]["needs_review"])
+    assert "missing_customer_id" in result.valid.iloc[0]["review_reasons"]
+
+
+def test_positive_quantity_cancellation_is_quarantined(bronze_factory):
+    result = validate(bronze_factory([{"Invoice": "C10001", "Quantity": 2}]))
+    assert result.valid.empty
+    assert "cancellation_positive_qty" in result.quarantined.iloc[0]["rejection_reasons"]
+
+
+def test_duplicate_keeps_earliest_source_row_even_if_input_is_shuffled(bronze_factory):
+    rows = bronze_factory([
+        {"Invoice": "10002", "Quantity": 4, "_row_marker": "later"},
+        {"Invoice": "10002", "Quantity": 4, "_row_marker": "earlier"},
+    ])
+    # Give both rows the same business line key but reverse source ordering.
+    rows.loc[0, "InvoiceDate"] = "2011-01-01 10:00:00"
+    rows.loc[1, "InvoiceDate"] = "2011-01-01 10:00:00"
+    cleaned = clean_data(rows.assign(
+        _source_file="test.csv", _source_sheet="test", _batch_id="batch",
+        _ingested_at=pd.Timestamp("2011-01-01"), _row_num=[2, 1],
+    ))
+    result = validate_data(cleaned)
+    assert len(result.valid) == 1
+    assert len(result.quarantined) == 1
+    assert int(result.valid.iloc[0]["_row_num"]) == 1
+    assert int(result.quarantined.iloc[0]["_row_num"]) == 2
+    assert result.rule_counts["duplicate_line_item"] == 1
+
+
+def test_row_conservation_and_overlapping_rule_counts(bronze_factory):
+    result = validate(bronze_factory([
+        {"Invoice": None, "StockCode": None, "Quantity": None, "Price": -1},
+        {"Invoice": "10003", "Customer ID": None},
+    ]))
+    assert len(result.valid) + len(result.quarantined) == 2
+    assert result.rule_counts["missing_invoice"] == 1
+    assert result.rule_counts["missing_stock_code"] == 1
+    assert result.rule_counts["invalid_quantity"] == 1
+    assert result.rule_counts["negative_price"] == 1
+
+
+def test_validation_rejects_incomplete_contract():
+    with pytest.raises(ValueError, match="missing required columns"):
+        validate_data(pd.DataFrame({"invoice": ["1"]}))

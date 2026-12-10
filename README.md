@@ -1,0 +1,80 @@
+# RetailFlow
+
+RetailFlow is a local-first retail data engineering pipeline that turns UCI
+Online Retail II transaction files into auditable Bronze, Silver, quarantine,
+and Gold datasets. It demonstrates Python, pandas, SQL, data contracts,
+transaction-aware validation, Parquet, SQLite, and automated testing.
+
+## Current implementation
+
+- CSV and Excel ingestion with source-schema checks and content-addressed batch IDs.
+- Bronze Parquet storage with source metadata and stable row numbers.
+- Silver normalization, business-event classification, duplicate detection,
+  rule-based validation, review flags, and quarantine reasons.
+- Gold fact, customer, product, daily, and country aggregates.
+- SQLite materialization and reproducible SQL analytics.
+- Pytest coverage for validation, revenue semantics, and ingestion idempotency.
+
+Azure Data Lake Storage, Databricks, Data Factory, PySpark parity, dashboarding,
+and cloud deployment are planned extensions; they are not claimed as deployed.
+
+## Requirements
+
+- Python 3.11 or newer.
+- Install dependencies:
+
+```bash
+python -m pip install -e ".[dev]"
+```
+
+## Run the sample pipeline
+
+```bash
+python -m retailflow.pipeline --source data/sample/online_retail_sample.csv --out reports/quality_run.json
+```
+
+The pipeline writes local Bronze/Silver/Gold Parquet partitions, a SQLite
+analytics database, a batch manifest, and a measured JSON report. Generated
+outputs are ignored by Git.
+
+## Run tests
+
+```bash
+pytest -q
+```
+
+## Query the Gold database
+
+After a successful pipeline run, open `data/analytics/retailflow.db` with
+SQLite. The query collection is in `sql/analytics.sql`; the reference DDL is
+in `sql/create_tables.sql`.
+
+## Dataset
+
+The project uses [UCI Online Retail II](https://archive.ics.uci.edu/dataset/502/online+retail+ii).
+The dataset is licensed under CC BY 4.0; retain attribution and review the
+dataset page's current terms before redistribution. A small stratified sample
+is included for tests and demos. Download the full workbook separately rather
+than committing it to the repository.
+
+## Business semantics
+
+Returns, cancellations, and stock adjustments are not automatically treated
+as corrupt data. Read [the data contract](docs/data_contract.md) and
+[data-quality rules](docs/data_quality_rules.md) before interpreting revenue.
+The pipeline preserves rejection reasons and review flags; quality metrics
+must come from actual execution rather than hardcoded claims.
+
+## Repository layout
+
+- `src/retailflow/`: pipeline implementation.
+- `tests/`: unit and integration tests.
+- `sql/`: portable Gold schema and business queries.
+- `config/`: local, secret-free configuration.
+- `docs/`: data contract, rules, and architecture decisions.
+- `data/sample/`: small, derived demonstration sample.
+
+## License and attribution
+
+Dataset: Online Retail II, UCI Machine Learning Repository, CC BY 4.0.
+Project code: see repository license file if/when one is added.
