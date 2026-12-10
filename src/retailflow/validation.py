@@ -11,7 +11,6 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-DEFAULT_DATE_HORIZON = pd.Timestamp("2026-01-01")
 
 QUARANTINE_RULES: tuple[str, ...] = (
     "missing_invoice", "missing_stock_code", "invalid_quantity",
@@ -38,7 +37,7 @@ def _reason_series(index, reasons_per_row: list[list[str]]) -> pd.Series:
 def validate_data(
     df: pd.DataFrame,
     *,
-    date_horizon: pd.Timestamp = DEFAULT_DATE_HORIZON,
+    date_horizon: pd.Timestamp | None = None,
 ) -> ValidationResult:
     """Split a cleaned frame into valid and quarantined partitions.
 
@@ -53,8 +52,7 @@ def validate_data(
     if missing:
         raise ValueError(f"Validation input is missing required columns: {missing}")
 
-    n = len(df)
-    quarantine_reasons: list[list[str]] = [[] for _ in range(n)]
+    # Evaluate the default at call time so a stale calendar constant does not\n    # flag legitimate transactions from a later year as future-dated. Pass an\n    # explicit horizon when a run needs a reproducible fixed cutoff.\n    date_horizon = pd.Timestamp.now().normalize() if date_horizon is None else pd.Timestamp(date_horizon)\n\n    n = len(df)\n    quarantine_reasons: list[list[str]] = [[] for _ in range(n)]
     review_reasons: list[list[str]] = [[] for _ in range(n)]
     rule_counts: dict[str, int] = {r: 0 for r in QUARANTINE_RULES + REVIEW_RULES}
 
