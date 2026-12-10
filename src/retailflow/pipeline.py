@@ -126,12 +126,39 @@ def run_gold(settings: Settings) -> dict[str, pd.DataFrame]:
         [pd.read_parquet(p) for p in sorted(Path(settings.silver_dir).glob("**/*.parquet"))],
         ignore_index=True,
     ) if any(Path(settings.silver_dir).glob("**/*.parquet")) else pd.DataFrame()
+    empty_schemas = {
+        "fact_sales": [
+            "invoice_id", "product_id", "customer_id", "transaction_date",
+            "quantity", "unit_price", "revenue", "transaction_type",
+            "is_special_stock_code", "needs_review", "_batch_id",
+        ],
+        "dim_customer": [
+            "customer_id", "country", "first_transaction_date",
+            "last_transaction_date", "total_orders", "total_net_revenue",
+        ],
+        "dim_product": [
+            "product_id", "description", "total_quantity", "total_revenue",
+            "order_count",
+        ],
+        "daily_sales_summary": [
+            "sales_date", "total_invoices", "total_units", "gross_sales",
+            "cancellation_revenue", "adjustment_revenue", "net_sales",
+            "return_cancellation_lines",
+        ],
+        "country_sales_summary": [
+            "country", "total_invoices", "total_units", "gross_sales", "net_sales",
+        ],
+    }
+    builders = {
+        "fact_sales": fact_sales,
+        "dim_customer": dim_customer,
+        "dim_product": dim_product,
+        "daily_sales_summary": daily_sales_summary,
+        "country_sales_summary": country_sales_summary,
+    }
     tables = {
-        "fact_sales": fact_sales(silver) if len(silver) else pd.DataFrame(),
-        "dim_customer": dim_customer(silver) if len(silver) else pd.DataFrame(),
-        "dim_product": dim_product(silver) if len(silver) else pd.DataFrame(),
-        "daily_sales_summary": daily_sales_summary(silver) if len(silver) else pd.DataFrame(),
-        "country_sales_summary": country_sales_summary(silver) if len(silver) else pd.DataFrame(),
+        name: builder(silver) if not silver.empty else pd.DataFrame(columns=empty_schemas[name])
+        for name, builder in builders.items()
     }
     for name, frame in tables.items():
         target = Path(settings.gold_dir) / name

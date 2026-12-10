@@ -166,3 +166,58 @@ def test_gold_write_failure_preserves_previous_output(tmp_path, monkeypatch):
 
     assert old_path.is_file()
     assert pd.read_parquet(old_path)["invoice_id"].tolist() == ["10001"]
+
+
+def test_header_only_source_creates_empty_gold_sqlite_tables(tmp_path):
+    source = tmp_path / "empty.csv"
+    pd.DataFrame(
+        columns=[
+            "Invoice", "StockCode", "Description", "Quantity",
+            "InvoiceDate", "Price", "Customer ID", "Country",
+        ]
+    ).to_csv(source, index=False)
+
+    settings = Settings(data_dir=tmp_path / "output")
+    summary = run_pipeline(source, settings)
+
+    assert summary["rows_ingested"] == 0
+    assert summary["rows_valid"] == 0
+    assert summary["rows_quarantined"] == 0
+    assert all(count == 0 for count in summary["gold_rows"].values())
+
+    with sqlite3.connect(settings.sqlite_path) as connection:
+        count = connection.execute("SELECT COUNT(*) FROM fact_sales").fetchone()[0]
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+    assert count == 0
+    assert {
+        "fact_sales",
+        "dim_customer",
+        "dim_product",
+        "daily_sales_summary",
+        "country_sales_summary",
+    }.issubset(tables)
+
+
+def test_all_quarantined_batch_still_materializes_empty_gold_tables(tmp_path, bronze_factory):
+    source = tmp_path / "invalid.csv"
+    bronze_factory([{"Quantity": "not-a-number"}]).to_csv(source, index=False)
+
+    settings = Settings(data_dir=tmp_path / "output")
+    summary = run_pipeline(source, settings)
+
+    assert summary["rows_ingested"] == 1
+    assert summary["rows_valid"] == 0
+    assert summary["rows_quarantined"] == 1
+    assert all(count == 0 for count in summary["gold_rows"].values())
+
+    with sqlite3.connect(settings.sqlite_path) as connection:
+        count = connection.execute("SELECT COUNT(*) FROM fact_sales").fetchone()[0]
+    assert count == 0
+    quarantine_files = list(settings.quarantine_dir.glob("_batch_id=*/part-*.parquet"))
+    assert len(quarantine_files) == 1
+    assert len(pd.read_parquet(quarantine_files[0])) == 1
