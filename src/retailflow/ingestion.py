@@ -164,7 +164,12 @@ def _to_bronze(raw: pd.DataFrame, *, source_file: str, sheet: str, batch_id: str
     for col in ["invoice", "stock_code", "description", "country"]:
         df[col] = _clean_text(df[col])
 
-    df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce").astype("Int64")
+    quantity = pd.to_numeric(df["quantity"], errors="coerce")
+    # Quantity is an integer in the source contract. Preserve malformed or
+    # fractional values as nullable NA so Silver validation can quarantine the
+    # row with an explicit invalid_quantity reason instead of aborting ingest.
+    is_integer = quantity.notna() & quantity.mod(1).eq(0)
+    df["quantity"] = quantity.where(is_integer | quantity.isna(), pd.NA).astype("Int64")
     df["price"] = pd.to_numeric(df["price"], errors="coerce").astype("Float64")
     df["invoice_date"] = pd.to_datetime(df["invoice_date"], errors="coerce")
 
