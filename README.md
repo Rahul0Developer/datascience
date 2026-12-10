@@ -15,6 +15,7 @@ transaction-aware validation, Parquet, SQLite, and automated testing.
 - SQLite materialization and reproducible SQL analytics.
 - Optional PySpark adapter for Bronze-to-Silver cleaning, checked against the pandas reference in a dedicated CI job.
 - Optional ADLS Gen2 uploader for Parquet layers and run manifests using Azure Identity.
+- Optional Streamlit dashboard for filtered Gold analytics and data-quality review.
 - Pytest coverage for validation, revenue semantics, ingestion idempotency, and full sample-data execution.
 
 Spark-native validation and Gold aggregation, Databricks, Data Factory,
@@ -77,6 +78,19 @@ pytest -q tests/test_spark_parity.py
 ```bash
 pytest -q
 ```
+
+## Optional Streamlit dashboard
+
+Install and launch the local dashboard after running the pipeline:
+
+```powershell
+python -m pip install -e ".[dashboard]"
+streamlit run src/retailflow/dashboard.py
+```
+
+Set `RETAILFLOW_SQLITE_PATH` to use a database outside the default configured
+location. The dashboard filters by date, country, and transaction type and
+shows revenue KPIs, top products, and rows flagged for review.
 
 ## Query the Gold database
 
