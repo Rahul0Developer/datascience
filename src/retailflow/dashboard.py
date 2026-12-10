@@ -46,6 +46,21 @@ def load_dashboard_data(database_path: str | Path) -> dict[str, pd.DataFrame]:
         }
 
 
+def enrich_fact_sales(
+    fact_sales: pd.DataFrame,
+    dim_customer: pd.DataFrame,
+) -> pd.DataFrame:
+    """Attach customer country to fact rows for dashboard filtering."""
+    fact = fact_sales.copy()
+    if "country" in fact.columns:
+        return fact
+    if {"customer_id", "country"}.issubset(dim_customer.columns):
+        countries = dim_customer[["customer_id", "country"]].drop_duplicates("customer_id")
+        return fact.merge(countries, on="customer_id", how="left", validate="many_to_one")
+    fact["country"] = pd.NA
+    return fact
+
+
 def filter_fact_sales(
     fact_sales: pd.DataFrame,
     *,
@@ -126,7 +141,7 @@ def main() -> None:
         st.info("Run the RetailFlow pipeline first to create the SQLite Gold database.")
         return
 
-    fact = data["fact_sales"]
+    fact = enrich_fact_sales(data["fact_sales"], data["dim_customer"])
     if fact.empty:
         st.info("The Gold fact table is empty. Run the pipeline with a source dataset.")
         return

@@ -5,7 +5,12 @@ import sqlite3
 import pandas as pd
 import pytest
 
-from retailflow.dashboard import compute_kpis, filter_fact_sales, load_dashboard_data
+from retailflow.dashboard import (
+    compute_kpis,
+    enrich_fact_sales,
+    filter_fact_sales,
+    load_dashboard_data,
+)
 
 
 def make_fact():
@@ -86,3 +91,21 @@ def test_load_dashboard_data_reads_existing_gold_tables(tmp_path):
 def test_load_dashboard_data_reports_missing_database(tmp_path):
     with pytest.raises(FileNotFoundError, match="SQLite database not found"):
         load_dashboard_data(tmp_path / "missing.db")
+
+
+def test_enrich_fact_sales_joins_country_from_customer_dimension():
+    fact = make_fact().drop(columns="country")
+    customers = pd.DataFrame(
+        {
+            "customer_id": ["10"],
+            "country": ["United Kingdom"],
+        }
+    )
+
+    enriched = enrich_fact_sales(fact, customers)
+
+    assert enriched["country"].tolist() == [
+        "United Kingdom",
+        "United Kingdom",
+        None,
+    ]
