@@ -127,3 +127,14 @@ def test_identical_lines_in_different_batches_are_not_cross_deduplicated(bronze_
     assert len(result.valid) == 2
     assert result.quarantined.empty
     assert result.rule_counts["duplicate_line_item"] == 0
+
+
+def test_future_date_rule_accepts_an_explicit_reproducible_horizon(bronze_factory):
+    source = bronze_factory([{"InvoiceDate": "2026-01-02 00:00:00"}])
+    cleaned = clean_data(to_bronze(source))
+
+    result = validate_data(cleaned, date_horizon=pd.Timestamp("2026-01-01"))
+
+    assert len(result.valid) == 1
+    assert bool(result.valid.iloc[0]["needs_review"])
+    assert "future_invoice_date" in result.valid.iloc[0]["review_reasons"]
