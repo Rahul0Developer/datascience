@@ -40,10 +40,10 @@ def test_silver_rebuild_preserves_unprocessed_batch_partitions(tmp_path):
     run_silver(settings, {"batch-a"})
     run_silver(settings, {"batch-b"})
 
-    silver_files = sorted(settings.silver_dir.glob("batch_id=*/part-*.parquet"))
+    silver_files = sorted(settings.silver_dir.glob("_batch_id=*/part-*.parquet"))
     assert {path.parent.name for path in silver_files} == {
-        "batch_id=batch-a",
-        "batch_id=batch-b",
+        "_batch_id=batch-a",
+        "_batch_id=batch-b",
     }
     assert sum(len(pd.read_parquet(path)) for path in silver_files) == 2
 
@@ -53,13 +53,13 @@ def test_empty_valid_output_removes_stale_silver_partition(tmp_path):
     settings.ensure_dirs()
     write_bronze(settings, "batch-a", 2)
     run_silver(settings, {"batch-a"})
-    assert list(settings.silver_dir.glob("batch_id=batch-a/*.parquet"))
+    assert list(settings.silver_dir.glob("_batch_id=batch-a/*.parquet"))
 
     write_bronze(settings, "batch-a", None)
     run_silver(settings, {"batch-a"})
 
-    assert not list(settings.silver_dir.glob("batch_id=batch-a/*.parquet"))
-    quarantined = list(settings.quarantine_dir.glob("batch_id=batch-a/*.parquet"))
+    assert not list(settings.silver_dir.glob("_batch_id=batch-a/*.parquet"))
+    quarantined = list(settings.quarantine_dir.glob("_batch_id=batch-a/*.parquet"))
     assert len(quarantined) == 1
     assert len(pd.read_parquet(quarantined[0])) == 1
 
