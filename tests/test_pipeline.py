@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 import pandas as pd
 
 from retailflow.config import Settings
-from retailflow.pipeline import load_gold_to_sqlite, read_bronze, run_silver
+from retailflow.pipeline import load_gold_to_sqlite, read_bronze, run_pipeline, run_silver
 
 
 def write_bronze(settings: Settings, batch_id: str, quantity) -> None:
@@ -81,3 +82,42 @@ def test_sqlite_empty_gold_table_replaces_stale_rows(tmp_path):
 
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT COUNT(*) FROM fact_sales").fetchone()[0] == 0
+
+
+def test_run_pipeline_end_to_end_on_repository_sample(tmp_path):
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "data"
+        / "sample"
+        / "online_retail_sample.csv"
+    )
+    assert source.is_file(), f"Repository sample dataset missing: {source}"
+    expected_rows = len(pd.read_csv(source))
+
+    settings = Settings(data_dir=tmp_path)
+    summary = run_pipeline(source, settings)
+
+    assert summary["rows_ingested"] == expected_rows
+    assert summary["rows_valid"] + summary["rows_quarantined"] == expected_rows
+    assert summary["gold_rows"]["fact_sales"] == summary["rows_valid"]
+    assert settings.sqlite_path.is_file()
+    assert list(settings.bronze_dir.glob("batch_id=*/part-*.parquet"))
+    assert list(settings.silver_dir.glob("_batch_id=*/part-*.parquet"))
+
+    with sqlite3.connect(settings.sqlite_path) as connection:
+        fact_count = connection.execute("SELECT COUNT(*) FROM fact_sales").fetchone()[0]
+        table_names = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+
+    assert fact_count == summary["gold_rows"]["fact_sales"]
+    assert {
+        "fact_sales",
+        "dim_customer",
+        "dim_product",
+        "daily_sales_summary",
+        "country_sales_summary",
+    }.issubset(table_names)
