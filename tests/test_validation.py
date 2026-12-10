@@ -3,6 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+import retailflow.validation as validation
 from retailflow.cleaning import clean_data
 from retailflow.validation import validate_data
 
@@ -138,3 +139,18 @@ def test_future_date_rule_accepts_an_explicit_reproducible_horizon(bronze_factor
     assert len(result.valid) == 1
     assert bool(result.valid.iloc[0]["needs_review"])
     assert "future_invoice_date" in result.valid.iloc[0]["review_reasons"]
+
+
+def test_default_future_date_horizon_uses_current_date(bronze_factory, monkeypatch):
+    monkeypatch.setattr(
+        validation,
+        "_current_date_horizon",
+        lambda: pd.Timestamp("2026-12-11"),
+    )
+    source = bronze_factory([{"InvoiceDate": "2026-06-01 00:00:00"}])
+    cleaned = clean_data(to_bronze(source))
+
+    result = validate_data(cleaned)
+
+    assert len(result.valid) == 1
+    assert not bool(result.valid.iloc[0]["needs_review"])
