@@ -36,6 +36,7 @@ def fact_sales(silver: pd.DataFrame) -> pd.DataFrame:
             "invoice_id": df["invoice"],
             "product_id": df["stock_code"],
             "customer_id": df["customer_id"],
+            "country": df["country"],
             "transaction_date": df["invoice_date"],
             "quantity": df["quantity"],
             "unit_price": df["price"],
@@ -126,7 +127,12 @@ def country_sales_summary(silver: pd.DataFrame) -> pd.DataFrame:
         {
             "total_invoices": g["invoice"].nunique(),
             "total_units": g["quantity"].sum(),
-            "gross_sales": df[df["transaction_type"] == "sale"].groupby("country")["line_revenue"].sum().round(2),
+            "gross_sales": (
+                df[df["transaction_type"] == "sale"]
+                .groupby("country", dropna=False)["line_revenue"]
+                .sum()
+                .round(2)
+            ),
             "net_sales": g["line_revenue"].sum().round(2),
         }
     )

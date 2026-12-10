@@ -6,22 +6,22 @@ Optional flags:
   --skip-gold               stop after Silver/quarantine (partial-failure drill)
   --out reports/quality.json  write measured DQ report
 
-Reliability properties (tested in tests/test_pipeline.py):
-  * Idempotent: batch ids are content-addressed; rerun overwrites identical
-    partition paths, so no duplicate rows appear in Silver/Gold reads.
-  * Never loses rows: valid + quarantined == bronze rows per batch
-    (asserted inside QualityReport.to_dict).
-  * Crash-safe stages: each stage writes complete outputs atomically per batch;
-    a failure after Silver leaves Bronze intact and the next run recomputes
-    Silver deterministically from Bronze.
-  * Manifest: append-only JSONL ledger of batches + reports for observability.
+Reliability properties:
+  * Batch ids are content-addressed, so the same source can be replayed.
+  * Silver and quarantine partitions are replaced only for batches processed
+    in the current run; unrelated historical batches are preserved.
+  * Empty results clear the processed batch's stale partition rather than
+    leaving outdated rows behind.
+  * The manifest is an append-only JSONL ledger of ingested batches.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -67,7 +67,7 @@ def read_bronze(settings: Settings, batch_ids: set[str] | None = None) -> pd.Dat
     root = Path(settings.bronze_dir)
     for p in sorted(root.glob("batch_id=*/part-*.parquet")):
         bid = p.parent.name.split("=", 1)[1]
-        if batch_ids and bid not in batch_ids:
+        if batch_ids is not None and bid not in batch_ids:
             continue
         frames.append(pd.read_parquet(p))
     if not frames:
@@ -97,8 +97,19 @@ def run_silver(settings: Settings, batch_ids: set[str] | None = None) -> tuple[p
     valid = pd.concat(valid_parts, ignore_index=True) if valid_parts else pd.DataFrame()
     quarantined = pd.concat(q_parts, ignore_index=True) if q_parts else pd.DataFrame()
 
-    _write_partitioned(valid, settings.silver_dir, key="_batch_id")
-    _write_partitioned(quarantined, settings.quarantine_dir, key="_batch_id")
+    processed_batch_ids = (
+        set(bronze["_batch_id"].dropna().astype(str))
+        if len(bronze) and "_batch_id" in bronze.columns
+        else set()
+    )
+    _write_partitioned(
+        valid, settings.silver_dir, key="_batch_id",
+        replace_keys=processed_batch_ids,
+    )
+    _write_partitioned(
+        quarantined, settings.quarantine_dir, key="_batch_id",
+        replace_keys=processed_batch_ids,
+    )
     duration = round(time.perf_counter() - t0, 3)
     log.info("silver complete", stage="silver", rows=len(valid), duration_s=duration)
     return valid, quarantined, {"reports": reports, "duration_s": duration}
@@ -115,17 +126,42 @@ def run_gold(settings: Settings) -> dict[str, pd.DataFrame]:
         [pd.read_parquet(p) for p in sorted(Path(settings.silver_dir).glob("**/*.parquet"))],
         ignore_index=True,
     ) if any(Path(settings.silver_dir).glob("**/*.parquet")) else pd.DataFrame()
+    empty_schemas = {
+        "fact_sales": [
+            "invoice_id", "product_id", "customer_id", "country", "transaction_date",
+            "quantity", "unit_price", "revenue", "transaction_type",
+            "is_special_stock_code", "needs_review", "_batch_id",
+        ],
+        "dim_customer": [
+            "customer_id", "country", "first_transaction_date",
+            "last_transaction_date", "total_orders", "total_net_revenue",
+        ],
+        "dim_product": [
+            "product_id", "description", "total_quantity", "total_revenue",
+            "order_count",
+        ],
+        "daily_sales_summary": [
+            "sales_date", "total_invoices", "total_units", "gross_sales",
+            "cancellation_revenue", "adjustment_revenue", "net_sales",
+            "return_cancellation_lines",
+        ],
+        "country_sales_summary": [
+            "country", "total_invoices", "total_units", "gross_sales", "net_sales",
+        ],
+    }
+    builders = {
+        "fact_sales": fact_sales,
+        "dim_customer": dim_customer,
+        "dim_product": dim_product,
+        "daily_sales_summary": daily_sales_summary,
+        "country_sales_summary": country_sales_summary,
+    }
     tables = {
-        "fact_sales": fact_sales(silver) if len(silver) else pd.DataFrame(),
-        "dim_customer": dim_customer(silver) if len(silver) else pd.DataFrame(),
-        "dim_product": dim_product(silver) if len(silver) else pd.DataFrame(),
-        "daily_sales_summary": daily_sales_summary(silver) if len(silver) else pd.DataFrame(),
-        "country_sales_summary": country_sales_summary(silver) if len(silver) else pd.DataFrame(),
+        name: builder(silver) if not silver.empty else pd.DataFrame(columns=empty_schemas[name])
+        for name, builder in builders.items()
     }
     for name, frame in tables.items():
         target = Path(settings.gold_dir) / name
-        for old in target.glob("**/*.parquet"):  # full rebuild: clear stale files
-            old.unlink()
         _write_partitioned(frame, target, key=None)
         log.info("gold table written", stage="gold", rows=len(frame), path=str(target))
     return tables
@@ -138,8 +174,6 @@ def load_gold_to_sqlite(tables: dict[str, pd.DataFrame], sqlite_path: Path) -> N
     conn = sqlite3.connect(sqlite_path)
     try:
         for name, df in tables.items():
-            if df.empty:
-                continue
             out = df.copy()
             for c in out.columns:  # sqlite cannot store pandas NA-backed types directly
                 if str(out[c].dtype) in ("string", "object") or hasattr(pd.Series([], dtype=out[c].dtype), "_mask"):
@@ -155,37 +189,94 @@ def load_gold_to_sqlite(tables: dict[str, pd.DataFrame], sqlite_path: Path) -> N
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _write_partitioned(df: pd.DataFrame, base: Path, key: str | None) -> None:
-    """Write parquet deterministically.
+def _write_partitioned(
+    df: pd.DataFrame,
+    base: Path,
+    key: str | None,
+    *,
+    replace_keys: set[str] | None = None,
+) -> None:
+    """Write deterministic Parquet outputs without deleting unrelated batches.
 
-    Incremental & idempotent per batch: only partitions for batches present in
-    `df` are rewritten (stale files for those batches removed first); partitions
-    of other batches are left untouched. An empty frame is a no-op — never wipe
-    a layer because one batch happened to have zero rows.
+    With a partition key, only keys explicitly supplied in ``replace_keys``
+    (or keys present in ``df`` when omitted) are replaced. A processed key with
+    zero output rows has its old partition removed. Without a key, the target
+    is a full-rebuild table and is cleared even when the new frame is empty.
     """
     base.mkdir(parents=True, exist_ok=True)
-    if df is None or len(df) == 0:
-        return
-    if key and key in df.columns and df[key].nunique() >= 1:
-        written = set()
-        for value, grp in df.groupby(key, sort=True):
+    if key is not None:
+        if replace_keys is None:
+            keys = (
+                set(df[key].dropna().astype(str))
+                if df is not None and len(df) and key in df.columns
+                else set()
+            )
+        else:
+            keys = {str(value) for value in replace_keys}
+
+        for value in sorted(keys):
             part = base / f"{key}={value}"
+            if df is None or df.empty or key not in df.columns:
+                if part.exists():
+                    for old_file in part.glob("*.parquet"):
+                        old_file.unlink()
+                    try:
+                        part.rmdir()
+                    except OSError:
+                        pass
+                continue
+            mask = df[key].astype("string").eq(value).fillna(False)
+            group = df.loc[mask]
+            if group.empty:
+                if part.exists():
+                    for old_file in part.glob("*.parquet"):
+                        old_file.unlink()
+                    try:
+                        part.rmdir()
+                    except OSError:
+                        pass
+                continue
+
+            # Write beside the target, then atomically replace the current file.
+            # If Parquet serialization fails, the previous partition remains intact.
             part.mkdir(parents=True, exist_ok=True)
-            for old in part.glob("*.parquet"):
-                old.unlink()
-            grp.to_parquet(part / "part-000.parquet", index=False)
-            written.add(value)
-        # remove partitions for batches that produced no rows this run
-        for existing in list(base.glob(f"{key}=*")):
-            value = existing.name.split("=", 1)[1]
-            if value not in written:
-                for old in existing.glob("*.parquet"):
-                    old.unlink()
-                existing.rmdir()
-    else:
-        for old in base.glob("**/*.parquet"):
-            old.unlink()
-        df.to_parquet(base / "part-000.parquet", index=False)
+            fd, temp_name = tempfile.mkstemp(
+                prefix=".part-", suffix=".parquet.tmp", dir=part
+            )
+            os.close(fd)
+            temp_path = Path(temp_name)
+            target_path = part / "part-000.parquet"
+            try:
+                group.to_parquet(temp_path, index=False)
+                os.replace(temp_path, target_path)
+            finally:
+                temp_path.unlink(missing_ok=True)
+            for old_file in part.glob("*.parquet"):
+                if old_file != target_path:
+                    old_file.unlink()
+        return
+
+    # Unpartitioned Gold tables are full rebuilds, including empty results.
+    if df is None or df.empty:
+        for old_file in base.glob("**/*.parquet"):
+            old_file.unlink()
+        return
+
+    fd, temp_name = tempfile.mkstemp(
+        prefix=".part-", suffix=".parquet.tmp", dir=base
+    )
+    os.close(fd)
+    temp_path = Path(temp_name)
+    target_path = base / "part-000.parquet"
+    try:
+        df.to_parquet(temp_path, index=False)
+        os.replace(temp_path, target_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+    for old_file in base.glob("**/*.parquet"):
+        if old_file != target_path:
+            old_file.unlink()
 
 
 def run_pipeline(
@@ -227,6 +318,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sheets", nargs="*", default=None, help="restrict Excel sheets by name")
     ap.add_argument("--config", default=None, help="path to pipeline.toml")
     ap.add_argument("--skip-gold", action="store_true")
+    ap.add_argument(
+        "--sync-adls",
+        action="store_true",
+        help="upload Parquet layers and manifests to ADLS Gen2 using environment credentials",
+    )
     ap.add_argument("--out", default=None, help="write quality report JSON here")
     args = ap.parse_args(argv)
 
@@ -237,6 +333,16 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("pipeline failed", stage="run")
         print(json.dumps({"status": "failed", "error": str(exc)}), file=sys.stderr)
         return 1
+    if args.sync_adls:
+        try:
+            from retailflow.azure_storage import sync_pipeline_outputs
+
+            uploaded = sync_pipeline_outputs(settings)
+            summary["adls_uploaded_files"] = len(uploaded)
+        except Exception as exc:
+            log.exception("ADLS sync failed", stage="adls")
+            print(json.dumps({"status": "failed", "stage": "adls", "error": str(exc)}), file=sys.stderr)
+            return 1
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(json.dumps(summary, indent=2, default=str))
