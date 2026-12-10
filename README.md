@@ -13,10 +13,12 @@ transaction-aware validation, Parquet, SQLite, and automated testing.
   rule-based validation, review flags, and quarantine reasons.
 - Gold fact, customer, product, daily, and country aggregates.
 - SQLite materialization and reproducible SQL analytics.
-- Pytest coverage for validation, revenue semantics, and ingestion idempotency.
+- Optional PySpark adapter for Bronze-to-Silver cleaning, checked against the pandas reference in a dedicated CI job.
+- Pytest coverage for validation, revenue semantics, ingestion idempotency, and full sample-data execution.
 
-Azure Data Lake Storage, Databricks, Data Factory, PySpark parity, dashboarding,
-and cloud deployment are planned extensions; they are not claimed as deployed.
+Spark-native validation and Gold aggregation, Azure Data Lake Storage, Databricks,
+Data Factory, dashboarding, and cloud deployment are planned extensions; they are
+not claimed as deployed.
 
 ## Requirements
 
@@ -36,6 +38,18 @@ python -m retailflow.pipeline --source data/sample/online_retail_sample.csv --ou
 The pipeline writes local Bronze/Silver/Gold Parquet partitions, a SQLite
 analytics database, a batch manifest, and a measured JSON report. Generated
 outputs are ignored by Git.
+
+## Optional PySpark cleaning parity
+
+The pandas pipeline remains the reference implementation. An optional Spark
+adapter mirrors Bronze-to-Silver cleaning and is compared against pandas in CI.
+It uses Python UDFs for transaction classification and exact line-key parity;
+it is not a fully Spark-native pipeline.
+
+```bash
+python -m pip install -e ".[spark]"
+pytest -q tests/test_spark_parity.py
+```
 
 ## Run tests
 

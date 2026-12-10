@@ -26,10 +26,12 @@ from CI.
 3. **SQL engine = SQLite** locally (stdlib, zero-install), with analytics SQL
    kept portable so it can run against Azure SQL with minimal edits. Gold tables
    are loaded into SQLite for reproducible analytical queries.
-4. **PySpark parity layer.** Spark transformations mirror the pandas reference
-   logic exactly; a parity test compares outputs on a small sample. Spark is an
-   optional extra (`pip install pyspark`) so CI does not require JVM memory it
-   may lack; when absent, parity tests skip explicitly (skip ≠ pass).
+4. **Optional PySpark cleaning parity.** The Bronze-to-Silver cleaning adapter
+   mirrors the pandas reference on a small fixture and runs in a dedicated CI
+   job with Java 17. PySpark remains an optional extra. The adapter uses Python
+   UDFs for transaction classification and exact line-key formatting; Spark-
+   native validation and Gold aggregation remain future work. The default CI
+   matrix skips the optional parity test when PySpark is not installed.
 5. **Deterministic, idempotent batches.** Batch IDs are content-addressed
    (SHA-256 of the source file), so re-uploading the same file produces the same
    batch ID and reruns overwrite identical outputs instead of duplicating data.
