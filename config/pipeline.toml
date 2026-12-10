@@ -1,0 +1,6 @@
+# RetailFlow local configuration (safe defaults, no secrets).
+# Any key can be overridden by env var RETAILFLOW_<KEY_UPPER>.
+[pipeline]
+data_dir = "data"  # relative paths resolve against repo root via Settings default override
+log_level = "INFO"
+special_stock_codes = "POST,C2,M,D,B"

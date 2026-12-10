@@ -1,0 +1,54 @@
+{
+  "batches": [
+    "9da1c028662dd079"
+  ],
+  "rows_ingested": 5300,
+  "rows_valid": 4476,
+  "rows_quarantined": 824,
+  "reports": {
+    "9da1c028662dd079": {
+      "batch_id": "9da1c028662dd079",
+      "rows_ingested": 5300,
+      "rows_valid": 4476,
+      "rows_quarantined": 824,
+      "rule_counts": {
+        "missing_invoice": 0,
+        "missing_stock_code": 0,
+        "invalid_quantity": 0,
+        "invalid_price": 0,
+        "invalid_invoice_date": 0,
+        "negative_price": 3,
+        "zero_price": 812,
+        "duplicate_line_item": 103,
+        "cancellation_positive_qty": 0,
+        "future_invoice_date": 0,
+        "missing_customer_id": 1641,
+        "unknown_transaction_type": 0
+      },
+      "null_rates": {
+        "invoice": 0.0,
+        "stock_code": 0.0,
+        "description": 0.107358,
+        "customer_id": 0.309623,
+        "country": 0.0,
+        "quantity": 0.0,
+        "price": 0.0,
+        "invoice_date": 0.0
+      },
+      "duplicate_rows_removed": 103,
+      "review_flagged": 829,
+      "duration_s": null,
+      "status": "success",
+      "error": null,
+      "acceptance_rate": 0.844528
+    }
+  },
+  "gold_rows": {
+    "fact_sales": 4476,
+    "dim_customer": 1669,
+    "dim_product": 1736,
+    "daily_sales_summary": 304,
+    "country_sales_summary": 28
+  },
+  "duration_s": 1.383
+}
