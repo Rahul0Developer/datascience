@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -133,8 +135,6 @@ def run_gold(settings: Settings) -> dict[str, pd.DataFrame]:
     }
     for name, frame in tables.items():
         target = Path(settings.gold_dir) / name
-        for old in target.glob("**/*.parquet"):  # full rebuild: clear stale files
-            old.unlink()
         _write_partitioned(frame, target, key=None)
         log.info("gold table written", stage="gold", rows=len(frame), path=str(target))
     return tables
@@ -189,29 +189,67 @@ def _write_partitioned(
 
         for value in sorted(keys):
             part = base / f"{key}={value}"
-            if part.exists():
-                for old_file in part.glob("*.parquet"):
-                    old_file.unlink()
-                try:
-                    part.rmdir()
-                except OSError:
-                    pass
-
             if df is None or df.empty or key not in df.columns:
+                if part.exists():
+                    for old_file in part.glob("*.parquet"):
+                        old_file.unlink()
+                    try:
+                        part.rmdir()
+                    except OSError:
+                        pass
                 continue
             mask = df[key].astype("string").eq(value).fillna(False)
             group = df.loc[mask]
             if group.empty:
+                if part.exists():
+                    for old_file in part.glob("*.parquet"):
+                        old_file.unlink()
+                    try:
+                        part.rmdir()
+                    except OSError:
+                        pass
                 continue
+
+            # Write beside the target, then atomically replace the current file.
+            # If Parquet serialization fails, the previous partition remains intact.
             part.mkdir(parents=True, exist_ok=True)
-            group.to_parquet(part / "part-000.parquet", index=False)
+            fd, temp_name = tempfile.mkstemp(
+                prefix=".part-", suffix=".parquet.tmp", dir=part
+            )
+            os.close(fd)
+            temp_path = Path(temp_name)
+            target_path = part / "part-000.parquet"
+            try:
+                group.to_parquet(temp_path, index=False)
+                os.replace(temp_path, target_path)
+            finally:
+                temp_path.unlink(missing_ok=True)
+            for old_file in part.glob("*.parquet"):
+                if old_file != target_path:
+                    old_file.unlink()
         return
 
-    # Unpartitioned Gold tables are rebuilt as a whole, including empty tables.
+    # Unpartitioned Gold tables are full rebuilds, including empty results.
+    if df is None or df.empty:
+        for old_file in base.glob("**/*.parquet"):
+            old_file.unlink()
+        return
+
+    fd, temp_name = tempfile.mkstemp(
+        prefix=".part-", suffix=".parquet.tmp", dir=base
+    )
+    os.close(fd)
+    temp_path = Path(temp_name)
+    target_path = base / "part-000.parquet"
+    try:
+        df.to_parquet(temp_path, index=False)
+        os.replace(temp_path, target_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
     for old_file in base.glob("**/*.parquet"):
-        old_file.unlink()
-    if df is not None and not df.empty:
-        df.to_parquet(base / "part-000.parquet", index=False)
+        if old_file != target_path:
+            old_file.unlink()
 
 
 def run_pipeline(
