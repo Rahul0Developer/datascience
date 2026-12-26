@@ -122,7 +122,7 @@ export default function Home() {
             <h2 className="mb-3 text-sm font-semibold text-white">Team workload</h2>
             <div className="space-y-2">
               {stats?.workload.map((w) => (
-                <div key={w.email} className="flex items-center justify-between text-sm">
+                <div key={w.user} className="flex items-center justify-between text-sm">
                   <span className="text-slate-300">{w.user}</span>
                   <span className="text-slate-500">
                     {w.open_tasks} open · {w.open_hours}h
