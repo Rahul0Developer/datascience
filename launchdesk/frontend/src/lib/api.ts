@@ -63,6 +63,18 @@ export const api = {
   // requests + AI plans
   listRequests: () => req<Req[]>("/api/requests"),
   createRequest: (b: object) => req<Req>("/api/requests", { method: "POST", body: JSON.stringify(b) }),
+  /** Public intake form — no auth required. */
+  publicCreateRequest: async (b: object): Promise<Req> => {
+    const res = await fetch(`${API}/api/public/requests`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(b),
+      cache: "no-store",
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((body as any)?.detail?.[0]?.msg || (body as any)?.detail || `HTTP ${res.status}`);
+    return body as Req;
+  },
   generatePlan: (id: number) => req<Plan>(`/api/requests/${id}/generate-plan`, { method: "POST" }),
   getPlan: (id: number) => req<Plan>(`/api/requests/${id}/plan`),
   approvePlan: (id: number) => req<{ project_id: number; tasks_created: number }>(`/api/requests/${id}/approve`, { method: "POST" }),
@@ -70,9 +82,11 @@ export const api = {
 
   // projects & tasks
   listProjects: () => req<Project[]>("/api/projects"),
-  getProject: (id: number) => req<{ project: Project; milestones: { id: number; name: string; completed: boolean }[]; tasks: Task[] }>(`/api/projects/${id}`),
+  getProject: (id: number) => req<{ project: Project; milestones: { id: number; name: string; order_index: number; completed: boolean }[]; tasks: Task[] }>(`/api/projects/${id}`),
+  createProject: (b: object) => req<Project>("/api/projects", { method: "POST", body: JSON.stringify(b) }),
   updateTask: (id: number, b: object) => req<Task>(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(b) }),
   createTask: (pid: number, b: object) => req<Task>(`/api/projects/${pid}/tasks`, { method: "POST", body: JSON.stringify(b) }),
+  deleteTask: (id: number) => req<void>(`/api/tasks/${id}`, { method: "DELETE" }),
   comments: (tid: number) => req<{ id: number; body: string; author_id: number; created_at: string }[]>(`/api/tasks/${tid}/comments`),
   addComment: (tid: number, body: string) => req(`/api/tasks/${tid}/comments`, { method: "POST", body: JSON.stringify({ body }) }),
 
@@ -80,6 +94,8 @@ export const api = {
   stats: () => req<Stats>("/api/dashboard/stats"),
   audit: () => req<any[]>("/api/audit?limit=100"),
   webhooks: () => req<any[]>("/api/webhooks"),
-  createWebhook: (url: string, events: string) => req("/api/webhooks", { method: "POST", body: JSON.stringify({ url, events }) }),
+  createWebhook: (url: string, events: string) => req<any>("/api/webhooks", { method: "POST", body: JSON.stringify({ url, events }) }),
+  deleteWebhook: (id: number) => req<void>(`/api/webhooks/${id}`, { method: "DELETE" }),
   deliveries: () => req<any[]>("/api/webhooks/deliveries?limit=100"),
+  retryDelivery: (id: number) => req<any>(`/api/webhooks/deliveries/${id}/retry`, { method: "POST" }),
 };
