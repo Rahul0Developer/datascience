@@ -1,7 +1,11 @@
 """Webhook queueing, signing and retry-state tests."""
+from datetime import datetime, timedelta, timezone
+
 from app.core.security import sign_payload
-from app.models import WebhookDelivery, WebhookEndpoint
 from app.db import SessionLocal
+from app.models import WebhookDelivery, WebhookEndpoint
+from app.services.events import backoff_delay
+from app.services import webhook_worker
 from tests.conftest import auth
 
 
@@ -69,3 +73,60 @@ def test_manual_retry_resets_state(client, admin_token):
     assert r.status_code == 200
     assert r.json()["state"] == "pending"
     assert r.json()["attempt"] == 0
+
+
+def test_backoff_is_exponential():
+    assert backoff_delay(1) == timedelta(seconds=30)
+    assert backoff_delay(2) == timedelta(minutes=2)
+    assert backoff_delay(3) == timedelta(minutes=8)
+
+
+def test_worker_marks_dead_after_max_attempts(monkeypatch):
+    """Integration: a failing endpoint retries with backoff then goes dead."""
+    db = SessionLocal()
+    try:
+        ep = WebhookEndpoint(url="https://dead.example.com/hook", secret="s" * 24, events="*")
+        db.add(ep); db.flush()
+        d = WebhookDelivery(endpoint_id=ep.id, event="task.created",
+                            payload='{"event": "task.created", "data": {}}',
+                            state="pending", attempt=webhook_worker.MAX_ATTEMPTS - 1,
+                            next_retry_at=datetime.now(timezone.utc))
+        db.add(d); db.commit()
+        did = d.id
+        monkeypatch.setattr(webhook_worker, "deliver_once",
+                            lambda delivery, endpoint: (500, False))
+        webhook_worker._process_due()
+        d = db.get(WebhookDelivery, did)
+        assert d.state == "dead"
+        assert d.attempt == webhook_worker.MAX_ATTEMPTS
+        assert d.status_code == 500
+    finally:
+        db.rollback()
+        db.query(WebhookDelivery).filter_by(endpoint_id=ep.id if 'ep' in dir() else -1).delete()
+        db.close()
+
+
+def test_worker_reschedules_failed_delivery(monkeypatch):
+    db = SessionLocal()
+    try:
+        ep = WebhookEndpoint(url="https://flaky.example.com/hook", secret="t" * 24, events="*")
+        db.add(ep); db.flush()
+        d = WebhookDelivery(endpoint_id=ep.id, event="project.created",
+                            payload='{"event": "project.created", "data": {}}',
+                            state="pending", attempt=0,
+                            next_retry_at=datetime.now(timezone.utc))
+        db.add(d); db.commit()
+        did, eid = d.id, ep.id
+        monkeypatch.setattr(webhook_worker, "deliver_once",
+                            lambda delivery, endpoint: (None, False))
+        webhook_worker._process_due()
+        d = db.get(WebhookDelivery, did)
+        assert d.state == "failed"
+        assert d.attempt == 1
+        assert d.next_retry_at > datetime.now(timezone.utc)  # backed off
+        # cleanup so other tests don't keep retrying this endpoint
+        db.query(WebhookDelivery).filter_by(endpoint_id=eid).delete()
+        db.query(WebhookEndpoint).filter_by(id=eid).delete()
+        db.commit()
+    finally:
+        db.close()

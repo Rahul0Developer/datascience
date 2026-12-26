@@ -2,6 +2,7 @@
 
 Recruiters can log in with demo@launchdesk.dev / demo123456 and explore
 without touching real data (the demo role is blocked from all mutations).
+All routes are disabled unless DEMO_MODE=true.
 """
 import json
 from datetime import datetime, timedelta, timezone
@@ -9,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.security import create_token, hash_password
 from app.db import get_db
 from app.models import (
@@ -20,6 +22,11 @@ from app.services.ai_planner import generate_plan
 from app.services.events import audit
 
 router = APIRouter(prefix="/api/demo", tags=["demo"])
+
+
+def _demo_enabled() -> None:
+    if not settings.DEMO_MODE:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
 
 DEMO_EMAIL = "demo@launchdesk.dev"
 DEMO_PASSWORD = "demo123456"
@@ -137,6 +144,7 @@ def seed(db: Session) -> dict:
 @router.post("/login", response_model=TokenOut)
 def demo_login(body: LoginIn, db: Session = Depends(get_db)):
     """Seed data if needed, then log in as the read-only demo user."""
+    _demo_enabled()
     seed(db)
     user = db.query(User).filter(User.email == DEMO_EMAIL).first()
     if not user:
@@ -149,4 +157,5 @@ def demo_login(body: LoginIn, db: Session = Depends(get_db)):
 @router.post("/seed")
 def reseed(db: Session = Depends(get_db)):
     """Development helper: ensure demo data exists."""
+    _demo_enabled()
     return {"seeded": seed(db)}

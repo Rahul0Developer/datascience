@@ -1,6 +1,7 @@
 """Pydantic v2 schemas (input validation + output serialization)."""
 from datetime import datetime
 from typing import Literal, Optional
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from typing import Annotated
@@ -106,6 +107,10 @@ class ProjectOut(ORMModel):
     done_count: int = 0
 
 
+class MilestoneIn(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+
+
 class MilestoneOut(ORMModel):
     id: int
     name: str
@@ -171,9 +176,10 @@ class WebhookIn(BaseModel):
 
     @field_validator("url")
     @classmethod
-    def https_only(cls, v: str) -> str:
-        if not v.startswith(("http://", "https://")):
-            raise ValueError("url must start with http:// or https://")
+    def valid_http_url(cls, v: str) -> str:
+        parsed = urlparse(v)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError("url must be a valid http(s) URL with a host")
         return v
 
 

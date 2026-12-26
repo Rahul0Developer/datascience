@@ -6,9 +6,9 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import AdminUser, TeamUser
 from app.db import get_db
-from app.models import Comment, Milestone, Project, Task, TaskStatus
+from app.models import Comment, Milestone, Project, Task, TaskStatus, User
 from app.schemas import (
-    CommentIn, CommentOut, MilestoneOut, ProjectCreateIn, ProjectOut,
+    CommentIn, CommentOut, MilestoneIn, MilestoneOut, ProjectCreateIn, ProjectOut,
     TaskCreateIn, TaskOut, TaskUpdateIn,
 )
 from app.services.events import audit, enqueue_webhooks
@@ -80,12 +80,11 @@ def delete_project(project_id: int, db: Session = Depends(get_db), user: AdminUs
 
 # ---------- milestones ----------
 @router.post("/projects/{project_id}/milestones", response_model=MilestoneOut, status_code=201)
-def add_milestone(project_id: int, body: dict, db: Session = Depends(get_db), user: AdminUser = None):
+def add_milestone(project_id: int, body: MilestoneIn, db: Session = Depends(get_db), user: AdminUser = None):
     _demo_readonly(user)
-    name = str(body.get("name", "")).strip()
-    if not 2 <= len(name) <= 200:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Milestone name must be 2-200 chars")
-    m = Milestone(project_id=project_id, name=name,
+    if not db.get(Project, project_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    m = Milestone(project_id=project_id, name=body.name.strip(),
                   order_index=len(db.query(Milestone).filter_by(project_id=project_id).all()))
     db.add(m)
     db.commit()
@@ -122,6 +121,9 @@ def update_task(task_id: int, body: TaskUpdateIn, db: Session = Depends(get_db),
     if not t:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Task not found")
     changes = body.model_dump(exclude_unset=True)
+    if "assignee_id" in changes and changes["assignee_id"] is not None:
+        if not db.get(User, changes["assignee_id"]):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Assignee does not exist")
     old_status = t.status
     for k, v in changes.items():
         setattr(t, k, TaskStatus(v) if k == "status" else v)

@@ -37,10 +37,13 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
+# Browsers never send credentials with a wildcard origin; avoid the invalid
+# combination and keep it explicit instead.
+_wildcard = "*" in settings.cors_origin_list
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
-    allow_credentials=True,
+    allow_credentials=not _wildcard,
     allow_methods=["*"],
     allow_headers=["*"],
 )

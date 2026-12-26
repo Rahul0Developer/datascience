@@ -32,7 +32,8 @@ def verify_password(password: str, stored: str) -> bool:
 
 def create_token(user_id: int, role: str, expires_minutes: int | None = None) -> str:
     minutes = expires_minutes or settings.ACCESS_TOKEN_EXPIRE_MINUTES
-    payload = {"sub": str(user_id), "role": role, "exp": int(time.time()) + minutes * 60}
+    jti = secrets.token_hex(8)  # token id reserved for future revocation support
+    payload = {"sub": str(user_id), "role": role, "exp": int(time.time()) + minutes * 60, "jti": jti}
     raw = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
     sig = hmac.new(settings.SECRET_KEY.encode(), raw.encode(), hashlib.sha256).hexdigest()
     return f"{raw}.{sig}"
@@ -46,7 +47,12 @@ def decode_token(token: str) -> dict | None:
             return None
         padded = raw + "=" * (-len(raw) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded))
-        if payload.get("exp", 0) < time.time():
+        if not isinstance(payload, dict):
+            return None
+        exp = payload.get("exp", 0)
+        if not isinstance(exp, (int, float)) or exp < time.time():
+            return None
+        if not str(payload.get("sub", "")).isdigit():
             return None
         return payload
     except Exception:
