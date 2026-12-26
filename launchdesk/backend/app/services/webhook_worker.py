@@ -56,9 +56,12 @@ async def worker_loop(stop: asyncio.Event) -> None:
     log.info("webhook worker stopped")
 
 
-def _process_due() -> None:
+def _process_due(db=None) -> None:
+    """One delivery cycle. `db` may be injected for testing."""
     now = datetime.now(timezone.utc)
-    db = SessionLocal()
+    owns_session = db is None
+    if owns_session:
+        db = SessionLocal()
     try:
         due = (
             db.query(WebhookDelivery)
@@ -86,4 +89,5 @@ def _process_due() -> None:
                 d.next_retry_at = now + backoff_delay(d.attempt)
         db.commit()
     finally:
-        db.close()
+        if owns_session:
+            db.close()

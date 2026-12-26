@@ -81,7 +81,24 @@ def test_backoff_is_exponential():
     assert backoff_delay(3) == timedelta(minutes=8)
 
 
-def test_worker_marks_dead_after_max_attempts(monkeypatch):
+def _run_worker_once(db, endpoint_id: int, monkeypatch, result: tuple[int | None, bool]):
+    """Isolate the worker to a single endpoint so parallel deliveries from
+    other fixtures can't exhaust their MAX_ATTEMPTS during this test."""
+    real_get = db.get
+
+    def patched_get(model, pk):
+        obj = real_get(model, pk)
+        if model is WebhookEndpoint and pk != endpoint_id:
+            return None  # inactive endpoints are marked dead without network I/O
+        return obj
+
+    monkeypatch.setattr(db, "get", patched_get)
+    monkeypatch.setattr(webhook_worker, "deliver_once",
+                        lambda delivery, endpoint: result)
+    webhook_worker._process_due(db)
+
+
+def test_worker_marks_dead_after_max_attempts(client, admin_token, monkeypatch):
     """Integration: a failing endpoint retries with backoff then goes dead."""
     db = SessionLocal()
     try:
@@ -92,21 +109,24 @@ def test_worker_marks_dead_after_max_attempts(monkeypatch):
                             state="pending", attempt=webhook_worker.MAX_ATTEMPTS - 1,
                             next_retry_at=datetime.now(timezone.utc))
         db.add(d); db.commit()
-        did = d.id
-        monkeypatch.setattr(webhook_worker, "deliver_once",
-                            lambda delivery, endpoint: (500, False))
-        webhook_worker._process_due()
+        did, eid = d.id, ep.id
+
+        _run_worker_once(db, eid, monkeypatch, (500, False))
+
+        db.expire_all()
         d = db.get(WebhookDelivery, did)
         assert d.state == "dead"
         assert d.attempt == webhook_worker.MAX_ATTEMPTS
         assert d.status_code == 500
     finally:
         db.rollback()
-        db.query(WebhookDelivery).filter_by(endpoint_id=ep.id if 'ep' in dir() else -1).delete()
+        db.query(WebhookDelivery).filter_by(endpoint_id=eid).delete()
+        db.query(WebhookEndpoint).filter_by(id=eid).delete()
+        db.commit()
         db.close()
 
 
-def test_worker_reschedules_failed_delivery(monkeypatch):
+def test_worker_reschedules_failed_delivery(client, admin_token, monkeypatch):
     db = SessionLocal()
     try:
         ep = WebhookEndpoint(url="https://flaky.example.com/hook", secret="t" * 24, events="*")
@@ -117,16 +137,31 @@ def test_worker_reschedules_failed_delivery(monkeypatch):
                             next_retry_at=datetime.now(timezone.utc))
         db.add(d); db.commit()
         did, eid = d.id, ep.id
-        monkeypatch.setattr(webhook_worker, "deliver_once",
-                            lambda delivery, endpoint: (None, False))
-        webhook_worker._process_due()
+
+        _run_worker_once(db, eid, monkeypatch, (None, False))
+
+        db.expire_all()
         d = db.get(WebhookDelivery, did)
         assert d.state == "failed"
         assert d.attempt == 1
-        assert d.next_retry_at > datetime.now(timezone.utc)  # backed off
-        # cleanup so other tests don't keep retrying this endpoint
+        # SQLite may return naive datetimes; normalize before comparing
+        nra = d.next_retry_at
+        if nra.tzinfo is None:
+            nra = nra.replace(tzinfo=timezone.utc)
+        assert nra > datetime.now(timezone.utc)  # backed off
+
+        # second cycle: still failing but now at max attempts -> dead
+        d.attempt = webhook_worker.MAX_ATTEMPTS - 1
+        d.next_retry_at = datetime.now(timezone.utc)
+        db.commit()
+        _run_worker_once(db, eid, monkeypatch, (502, False))
+        db.expire_all()
+        d = db.get(WebhookDelivery, did)
+        assert d.state == "dead"
+        assert d.status_code == 502
+    finally:
+        db.rollback()
         db.query(WebhookDelivery).filter_by(endpoint_id=eid).delete()
         db.query(WebhookEndpoint).filter_by(id=eid).delete()
         db.commit()
-    finally:
         db.close()

@@ -1,0 +1,19 @@
+# Render blueprint for the LaunchDesk FastAPI backend.
+services:
+  - type: web
+    name: launchdesk-api
+    runtime: python
+    rootDir: launchdesk/backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    envVars:
+      - key: ENV
+        value: production
+      - key: DATABASE_URL # Supabase pooled Postgres connection string
+        sync: false
+      - key: SECRET_KEY # generate: python -c "import secrets; print(secrets.token_urlsafe(48))"
+        sync: false
+      - key: CORS_ORIGINS # e.g. https://launchdesk-yourname.vercel.app
+        sync: false
+      - key: DEMO_MODE
+        value: "true"
